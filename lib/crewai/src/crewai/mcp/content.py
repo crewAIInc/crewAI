@@ -2,6 +2,15 @@
 
 from typing import Any
 
+from crewai.mcp.types import (
+    AudioContent,
+    EmbeddedResource,
+    ImageContent,
+    ResourceLink,
+    TextContent,
+    TextResourceContents,
+)
+
 
 def content_blocks_to_text(content: Any) -> str:
     """Join every block of an MCP ``CallToolResult.content`` into one string.
@@ -17,15 +26,6 @@ def content_blocks_to_text(content: Any) -> str:
     Returns:
         The text of all blocks joined with newlines.
     """
-    from mcp.types import (
-        AudioContent,
-        EmbeddedResource,
-        ImageContent,
-        ResourceLink,
-        TextContent,
-        TextResourceContents,
-    )
-
     if not isinstance(content, list):
         return str(content)
 

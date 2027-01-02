@@ -21,7 +21,7 @@ uv add 'crewai[file-processing]'
 </Note>
 
 <Tip>
-에이전트가 URL로 받은 스프레드시트를 다루게 하려면 [스프레드시트](/ko/concepts/agents)를 참고하세요.
+에이전트가 URL로 받은 스프레드시트를 다루게 하려면 [스프레드시트](#spreadsheets)를 참고하세요.
 </Tip>
 
 ## 파일 타입
@@ -69,6 +69,8 @@ from crewai_files import ImageFile
 image = ImageFile(source="https://example.com/image.png")
 ```
 
+crewAI가 파일을 직접 다운로드할 때는 `localhost`를 포함한 사설 및 내부 주소를 거부합니다. 내부 호스트를 허용하려면 호스트 이름을 [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/ko/tools/file-document/urlreadtool#내부-호스트-허용)에 나열하세요.
+
 ### 바이트에서
 
 ```python
@@ -111,8 +113,8 @@ from crewai import Task
 from crewai_files import ImageFile
 
 task = Task(
-    description="매출 차트를 분석하고 {chart}에서 트렌드를 파악하세요",
-    expected_output="주요 트렌드 요약",
+    description="Analyze the sales chart and identify trends in {chart}",
+    expected_output="A summary of key trends",
     input_files={
         "chart": ImageFile(source="sales_chart.png"),
     }
@@ -150,7 +152,7 @@ agent = Agent(
     role="Image Analyst",
     goal="Analyze images",
     backstory="Expert at visual analysis",
-    llm="gpt-4o",
+    llm="gpt-6-luna",
 )
 
 result = agent.kickoff(
@@ -158,6 +160,29 @@ result = agent.kickoff(
     input_files={"photo": ImageFile(source="photo.jpg")},
 )
 ```
+
+### 채팅에서
+
+관련된 메시지와 함께 파일을 전달합니다:
+
+```python
+agent = Agent(
+    role="Image Analyst",
+    goal="Analyze images",
+    backstory="Expert at visual analysis",
+    llm="gpt-6-luna",
+    conversational=True,
+)
+
+reply = agent.handle_turn(
+    "What's in this image?",
+    input_files={"photo": ImageFile(source="photo.jpg")},
+)
+```
+
+대화형 Flow도 `flow.handle_turn(...)` 또는 `flow.stream_turn(...)`으로 같은 방식으로 파일을 받습니다. 파일은 해당 턴에만 전송되므로, 이후 턴에서 다시 봐야 하면 다시 보내세요.
+
+CrewAI AMP에서는 [채팅 메시지와 함께](/edge/ko/guides/agents/managed-agents#send-files) 파일 URL을 보내거나, 웹 앱이 [AG-UI](/edge/ko/guides/frontend/ag-ui-on-amp)로 보내게 하세요.
 
 ## 파일 우선순위
 
@@ -177,18 +202,20 @@ Flow input_files < Crew input_files < Task input_files
 |:---------|:-----:|:---:|:-----:|:-----:|:----:|
 | **OpenAI** (completions API) | ✓ | | | | |
 | **OpenAI** (responses API) | ✓ | ✓ | ✓ | | |
-| **Anthropic** (claude-3 이상) | ✓ | ✓ | | | |
-| **Google Gemini** (gemini-1.5, 2.0, 2.5) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **AWS Bedrock** (claude-3 이상, nova) | ✓ | ✓ | | | |
-| **Azure OpenAI** (gpt-4o) | ✓ | | ✓ | | |
+| **Anthropic** | ✓ | ✓ | | | |
+| **Google Gemini** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **AWS Bedrock** | ✓ | ✓ | | | ✓ |
+| **Azure OpenAI** | ✓ | | ✓ | | |
 
 <Note type="info" title="최대 파일 지원을 위한 Gemini">
 Google Gemini 모델은 비디오를 포함한 모든 파일 타입을 지원합니다 (최대 1시간, 2GB). 비디오 콘텐츠를 처리해야 할 때 Gemini를 사용하세요.
 </Note>
 
-<Note type="warning" title="지원되지 않는 파일 타입">
-프로바이더가 지원하지 않는 파일 타입을 전달하면 (예: OpenAI에 비디오) `UnsupportedFileTypeError`가 발생합니다. 처리해야 하는 파일 타입에 따라 프로바이더를 선택하세요.
-</Note>
+모델 자체도 파일을 읽을 수 있어야 합니다. 텍스트 전용 모델은 프로바이더가 무엇을 지원하든 이미지를 받지 못합니다.
+
+### 모델이 받을 수 없는 파일
+
+모델이 받을 수 없는 파일은 에이전트가 `read_file` 도구로 읽습니다. 이 도구는 필요할 때 CrewAI가 추가하며, 텍스트, CSV, PDF, Word(`.docx`), Excel(`.xlsx`) 파일의 텍스트를 반환합니다. 이미지, 오디오, 비디오의 내용은 설명할 수 없으므로, 이런 파일에는 직접 받을 수 있는 모델을 선택하세요.
 
 ## 파일 전송 방식
 
@@ -212,6 +239,41 @@ CrewAI는 각 프로바이더에 파일을 전송하는 최적의 방법을 자�
 
 <Note type="info" title="자동 최적화">
 이를 직접 관리할 필요가 없습니다. CrewAI는 파일 크기와 프로바이더 기능에 따라 가장 효율적인 방법을 자동으로 사용합니다. 파일 업로드 API가 없는 프로바이더는 모든 파일에 인라인 base64를 사용합니다.
+</Note>
+
+## 스프레드시트 {#spreadsheets}
+
+`spreadsheets` extra를 설치하면, 입력에서 CSV, TSV 또는 Excel(`.xlsx`) 파일의 URL을 받은 에이전트는 파일 전체를 컨텍스트로 읽어 들이는 대신 도구로 그 파일을 다룹니다:
+
+```bash
+uv add 'crewai[spreadsheets]'
+```
+
+에이전트의 입력(`kickoff()` 메시지, 또는 실행하는 작업의 설명)에 스프레드시트 URL이 있으면 에이전트는:
+
+- 파일을 한 번 내려받고 각 시트의 개요(열, 타입, 샘플 값)를 프롬프트에 추가합니다
+- `inspect_spreadsheet`를 받아 모든 시트와 그 열을 나열하거나, 한 시트의 열을 자세히 봅니다
+- `query_spreadsheet`를 받아 최대 다섯 개의 필터를 적용한 뒤 행 탐색, 열 요약, 값 개수 세기, 그룹별 집계, 숫자 열 간 상관관계 계산을 합니다
+
+답은 모든 행을 대상으로 계산되므로 파일이 아무리 커도 합계와 개수가 정확합니다. URL은 파일 이름으로 인식되며, CrewAI AMP가 업로드된 파일에 주는 URL처럼 쿼리 문자열에만 파일 이름이 있는 사전 서명된 URL도 포함됩니다.
+
+```python
+from crewai import Agent
+
+analyst = Agent(
+    role="Sales Analyst",
+    goal="Answer questions from sales data",
+    backstory="You work from the numbers, not impressions.",
+)
+
+result = analyst.kickoff(
+    "Which region sold the most? The data is at https://example.com/exports/sales.csv"
+)
+print(result.raw)
+```
+
+<Note>
+에이전트는 자신의 입력에 있는 URL만 열고, 모델이나 도구가 만든 URL은 절대 열지 않습니다. 입력은 코드가 에이전트에 전달하는 내용이므로, 이전 flow 단계의 결과처럼 그 안에 넣은 모델 출력도 입력으로 간주되어 그 안의 스프레드시트 URL을 읽습니다. 다운로드는 사설 및 내부 네트워크 주소를 거부하며, 파일은 최대 50 MB, 1,000만 셀까지 가능합니다. 에이전트는 실행당 최대 10개의 스프레드시트를 읽으며, 이 다운로드들은 `max_execution_time`에 포함되지 않는 60초 제한을 함께 사용합니다. 레거시 `.xls`, OpenDocument `.ods`, 암호로 보호된 통합 문서는 읽을 수 없으며, 에이전트에게 그 사실이 전달됩니다. extra가 없으면 스프레드시트 URL은 입력 속의 텍스트일 뿐입니다.
 </Note>
 
 ## 파일 직접 포맷하기
@@ -279,12 +341,12 @@ CrewAI가 이미지의 크기를 읽거나, 크기를 조정하거나, 압축해
 ```python
 task = Task(
     description="""
-    제공된 자료를 분석하세요:
-    1. {sales_chart}에서 차트 검토
-    2. {quarterly_report}의 데이터와 교차 참조
-    3. 주요 발견사항 요약
+    Analyze the provided materials:
+    1. Review the chart in {sales_chart}
+    2. Cross-reference with data in {quarterly_report}
+    3. Summarize key findings
     """,
-    expected_output="주요 인사이트가 포함된 분석 요약",
+    expected_output="Analysis summary with key insights",
     input_files={
         "sales_chart": ImageFile(source="chart.png"),
         "quarterly_report": PDFFile(source="report.pdf"),

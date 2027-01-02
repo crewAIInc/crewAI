@@ -1,0 +1,169 @@
+---
+title: "관리형 에이전트"
+description: "에이전트를 CrewAI AMP에 배포하고 채팅 API나 웹 앱으로 대화합니다."
+icon: cloud
+mode: "wide"
+---
+
+관리형 에이전트(managed agent)는 CrewAI AMP에 배포한 [독립형 Agent 프로젝트](/edge/ko/guides/agents/standalone-agent-projects)입니다. 에이전트 정의 하나만 작성하면 AMP가 에이전트를 실행하고, 채팅마다 기록을 유지하고, API를 제공합니다. 서버, Flow, `main.py`를 작성할 필요가 없습니다.
+
+사용하는 방법은 세 가지입니다:
+
+| 원하는 것 | 사용할 것 |
+|---|---|
+| 웹 앱의 채팅 | [AG-UI](/edge/ko/guides/frontend/ag-ui-on-amp) |
+| 자체 백엔드에서 하는 채팅 | 이 페이지의 채팅 API |
+| 채팅 없이 답변 하나 | [`POST /kickoff`](#run-it-once) |
+
+## 배포하기
+
+프로젝트 폴더에서 프로젝트를 검증한 다음, [CLI 참조](/edge/ko/concepts/cli)에 설명된 대로 배포하세요:
+
+```shell Terminal
+crewai deploy validate
+```
+
+`OPENAI_API_KEY` 같은 제공자 키는 배포의 환경 변수에 설정하세요. 프로젝트의 `.env`는 업로드되지 않습니다.
+
+아래의 모든 요청에는 `Authorization: Bearer <deployment-token>` 헤더로 배포 토큰을 보내야 합니다.
+
+<Warning>
+배포 토큰이 있으면 채팅의 `session_id`를 아는 누구나 그 채팅을 읽고 이어 갈 수 있습니다. 토큰은 서버에 보관하고 브라우저로 절대 보내지 마세요. 각 채팅을 누가 열 수 있는지는 서버에서 확인하세요.
+</Warning>
+
+## 채팅
+
+세션을 시작하세요. 다른 경로에서 사용할 `session_id`가 반환됩니다:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch."}
+```
+
+각 메시지는 해당 턴을 식별하는 `kickoff_id`를 반환합니다. 세션은 한 번에 하나의 턴만 실행합니다. 턴이 실행 중이거나 답변을 기다리는 동안 보낸 메시지는 `409`를 받습니다:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
+
+메시지에는 다음 필드도 넣을 수 있습니다:
+
+| 필드 | 설명 |
+|---|---|
+| `inputFiles` | 이 턴에서 사용할 [파일](#send-files) |
+| `state` | `external_editable_state`에 있는 필드의 값. [에이전트 상태](/edge/ko/guides/agents/agent-state)를 참고하세요. |
+| `stream` | 완성된 답변만 받으려면 `false`로 설정 |
+
+세션의 메시지를 읽으려면 다음과 같이 요청합니다:
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+세션끼리는 기록을 공유하지 않습니다. 세션이 얼마나 유지되는지는 배포의 저장소에 따라 달라집니다.
+
+### 파일 보내기 {#send-files}
+
+각 파일에 이름과 `http` 또는 `https` URL을 지정하세요. 메시지당 최대 20개까지 보낼 수 있습니다:
+
+```json
+{
+  "message": "What does this chart show?",
+  "inputFiles": {
+    "chart": "https://example.com/chart.png"
+  }
+}
+```
+
+URL만으로 파일 타입을 알기 어려우면 대신 `{"url": "...", "content_type": "image/png"}`를 보내세요. 다른 채팅과 마찬가지로 파일은 [해당 턴에만](/edge/ko/guides/agents/conversational-agents#send-files) 전송됩니다.
+
+## 턴 따라가기
+
+실행 중인 턴을 server-sent events로 읽습니다. 메시지를 보낸 직후에 연결하세요:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+각 이벤트의 `data`는 `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id`, `data`를 가진 JSON 프레임입니다:
+
+| `type` | 시점 | `data`의 내용 |
+|---|---|---|
+| `llm_stream_chunk` | 답변이 작성되는 동안 | 텍스트의 다음 조각인 `chunk`. `tool_call`이 설정된 이벤트는 건너뛰세요. |
+| `turn_paused` | 도구에 승인이 필요할 때 | [도구 승인에 답하기](#answer-a-tool-approval)를 참고하세요 |
+| `turn_completed` | 턴이 끝났을 때 | 답변인 `result`, 그리고 에이전트에 상태가 있으면 `state` |
+| `turn_failed` | 턴이 실패했거나 중지되었을 때 | `error` 또는 `reason` |
+
+스트림은 도구, 모델 호출, 턴의 단계에 대한 이벤트도 보냅니다. 사용하지 않는 이벤트는 무시해도 됩니다.
+
+- 특정 타입만 받으려면 `?events=llm_stream_chunk,turn_paused`를 추가하세요. `turn_completed`와 `turn_failed`는 항상 전송됩니다.
+- 이미 받은 프레임 다음부터 이어서 읽으려면 `?last_event_id=<stream_id>`를 추가하세요.
+- 턴이 끝난 뒤에는 이 경로가 `409`로 응답합니다. 결과는 `GET /status/<kickoff_id>`에서 확인하세요.
+- 토큰은 헤더로 보내세요. URL은 로그에 남기 때문에, 스트림은 URL에 담긴 토큰을 거부합니다.
+
+답변이 오래 걸릴 것 같으면 첫 텍스트가 "주문을 확인해 볼게요." 같은 [빠른 첫 줄](/edge/ko/guides/agents/conversational-agents#a-quick-first-line)일 수 있습니다. 이 줄의 `response_id`는 `acknowledgement`이며, `result`나 기록에는 포함되지 않습니다. 최종 답변은 조각을 이어 붙이지 말고 `turn_completed`에서 가져오세요.
+
+## 도구 승인에 답하기 {#answer-a-tool-approval}
+
+에이전트가 [`tools_requiring_approval`](/edge/ko/guides/agents/conversational-agents#tool-approval) 중 하나를 호출하면 턴이 일시 중지되고 스트림이 `turn_paused`를 보냅니다. 이 프레임의 `data`에는 다음이 들어 있습니다:
+
+- `review_id`: 답변과 함께 돌려보낼 값
+- `message`: 보여 줄 질문
+- `output`: JSON 텍스트로 된 호출: `{"tool": ..., "arguments": ...}`
+- `emit`: 선택지인 `approve`와 `reject`
+- `confirmation`: `true`
+- `state`: 에이전트에 상태가 있으면 그 상태
+
+스트림은 열린 상태로 유지됩니다. 사용자의 답변을 보내세요:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+`204`를 반환하며, 턴의 나머지는 같은 스트림으로 전달됩니다. `approve`가 아닌 답변은 호출을 거절하고 사용자의 말을 에이전트에 전달합니다. 먼저 도착한 답변이 적용됩니다. `409`는 턴이 해당 검토를 기다리는 상태가 아니라는 뜻입니다.
+
+도구 승인은 채팅에서만, 즉 이 경로나 [AG-UI](/edge/ko/guides/frontend/ag-ui-on-amp)로만 답할 수 있습니다. AMP의 검토 대기열에는 절대 나타나지 않습니다.
+
+<Accordion title="대화형 Flow의 검토">
+대화형 Flow의 `@human_feedback(..., answer_in_chat=True)` 단계도 `confirmation` 없이 같은 방식으로 일시 중지되며, 이 경로는 답변을 AMP로 보냅니다. AMP 사용자 토큰으로 보내면 AMP는 그 사용자를 답변한 사람으로 기록하고, 그 사용자가 해당 검토에 답할 수 없으면 답변을 `403`으로 거부합니다. 이때 검토는 열린 상태로 남습니다. 배포 토큰으로 보내면 AMP는 아무도 기록하지 않습니다.
+</Accordion>
+
+## 턴 중지하기
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+실행 중인 턴을 중지합니다. 해당 턴의 스트림은 `reason`이 `"stopped"`인 `turn_failed`로 끝납니다. 그 후 다음 메시지를 보내세요. `session_busy`를 받으면 중지된 턴이 아직 끝나는 중이므로 다시 시도하세요.
+
+승인을 기다리는 턴은 이 방법으로 끝나지 않습니다. 대신 `reject`로 [답변하세요](#answer-a-tool-approval).
+
+## 한 번만 실행하기 {#run-it-once}
+
+`POST /kickoff`는 채팅 없이 에이전트를 실행합니다. 호출 사이에는 아무것도 기억하지 않습니다:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## 트레이스
+
+한 세션의 모든 턴은 트레이스에 같은 대화 ID(`gen_ai.conversation.id`)를 담습니다. 그래서 AMP는 한 채팅의 턴을 함께 묶어 표시합니다.

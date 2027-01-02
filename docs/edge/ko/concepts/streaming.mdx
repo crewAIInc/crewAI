@@ -1,0 +1,142 @@
+---
+title: 스트리밍
+description: Flow, 직접 LLM 호출, 도구, 대화 턴에 대한 CrewAI의 스트리밍 모델을 이해합니다.
+icon: radio
+mode: "wide"
+---
+
+## 개요
+
+스트리밍을 사용하면 작업이 실행되는 동안 애플리케이션이 실행 업데이트를 받을 수 있습니다. 최종 결과를 기다리지 않고 LLM 토큰, 도구 활동, Flow 생명주기 이벤트, 대화 메시지를 일어나는 대로 표시할 수 있습니다.
+
+CrewAI의 스트리밍 방식은 두 가지입니다:
+
+| 방식 | 사용하는 곳 | 출력 |
+|---------|---------|--------|
+| 프레임 스트리밍 | Flow, 직접 LLM 호출, 대화 턴 | 순서가 정해진 `StreamFrame` 객체 |
+| Crew 청크 스트리밍 | `stream=True`를 설정한 Crew | `CrewStreamingOutput` 청크 |
+
+새로운 런타임 통합, UI, 터미널 앱, 서비스 브리지, 대화 화면에는 프레임 스트리밍을 사용하세요. 런타임 전체에서 하나의 안정적인 이벤트 envelope를 제공합니다.
+
+## StreamFrame
+
+`StreamFrame`은 스트리밍할 수 있는 런타임이 공통으로 방출하는 객체입니다:
+
+```python
+frame.id           # unique frame id
+frame.seq          # execution-local order, when available
+frame.type         # source event type, such as "llm_stream_chunk"
+frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
+frame.namespace    # source/runtime namespace
+frame.timestamp    # event timestamp
+frame.parent_id    # parent event id, when available
+frame.previous_id  # previous event id, when available
+frame.data         # structured event payload
+frame.event        # alias for frame.data
+frame.content      # printable text for token-like frames, otherwise ""
+```
+
+대부분의 소비자에게 중요한 필드는 다음과 같습니다:
+
+| 필드 | 용도 |
+|-------|------------|
+| `channel` | 프레임을 알맞은 UI 영역으로 라우팅 |
+| `type` | 채널 안에서 특정 이벤트 처리 |
+| `content` | 토큰류 텍스트 출력 |
+| `event` | 도구 이름이나 메시지 역할 같은 구조화된 메타데이터 읽기 |
+| `seq` | 실행 순서 보존 |
+
+## 채널
+
+프레임은 상위 수준의 채널로 묶입니다:
+
+| 채널 | 포함 내용 |
+|---------|----------|
+| `llm` | LLM 호출 생명주기, 텍스트 청크, thinking 청크 |
+| `flow` | Flow 생명주기, 메서드 실행, 라우팅, 일시 중지, 재개 이벤트 |
+| `tools` | 도구 사용 시작, 완료, 오류 이벤트 |
+| `messages` | 대화 transcript 이벤트 |
+| `lifecycle` | 다른 채널에 속하지 않는 런타임 생명주기 이벤트 |
+| `custom` | 내장 채널에 매핑되지 않는 이벤트 |
+
+스트림 자체는 순서가 정해진 하나의 타임라인입니다. 채널 projection을 사용하면 소비자는 그 타임라인의 일부에만 집중할 수 있습니다.
+
+```mermaid
+flowchart LR
+    A["flow<br/>flow_started"] --> B["llm<br/>llm_call_started"]
+    B --> C["llm<br/>llm_stream_chunk"]
+    C --> D["tools<br/>tool_usage_started"]
+    D --> E["tools<br/>tool_usage_finished"]
+    E --> F["llm<br/>llm_stream_chunk"]
+    F --> G["flow<br/>flow_finished"]
+```
+
+## 스트림 세션
+
+프레임 스트리밍은 스트림 세션을 반환합니다:
+
+```python
+stream = flow.stream_events(inputs={"topic": "AI agents"})
+```
+
+세션은 반복자이면서 최종 결과를 담는 객체이기도 합니다:
+
+```python
+with stream:
+    for frame in stream:
+        print(frame.content, end="", flush=True)
+
+result = stream.result
+```
+
+`stream.result`를 읽기 전에 스트림을 소비하세요. 런타임이 아직 프레임을 만들고 있을 수 있으므로, 결과를 너무 일찍 읽으면 오류가 발생합니다.
+
+## 채널 projection
+
+한 종류의 프레임만 필요하면 채널 projection을 사용하세요:
+
+```python
+with flow.stream_events(inputs={"topic": "AI agents"}) as stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+result = stream.result
+```
+
+사용 가능한 projection은 다음과 같습니다:
+
+| Projection | 프레임 |
+|------------|--------|
+| `stream.events` | 모든 프레임 |
+| `stream.llm` | LLM 프레임 |
+| `stream.flow` | Flow 프레임 |
+| `stream.tools` | 도구 프레임 |
+| `stream.messages` | 대화 메시지 프레임 |
+| `stream.interleave([...])` | 선택한 채널을 상대 순서대로 |
+
+## 진입점
+
+스트리밍할 런타임에 맞는 진입점을 사용하세요:
+
+| 런타임 | 스트리밍 진입점 |
+|---------|----------------------|
+| Flow | `flow.stream_events(...)` |
+| `stream=True`를 설정한 Flow | `flow.kickoff(...)`가 스트림 세션을 반환 |
+| 비동기 Flow | `flow.astream(...)`, 또는 `stream=True`일 때 `await flow.kickoff_async(...)` |
+| 직접 LLM 호출 | `llm.stream_events(...)` |
+| 대화형 Flow 턴 | `flow.stream_turn(...)` |
+| [대화형 에이전트](/edge/ko/guides/agents/conversational-agents#stream-the-reply) 턴 | `agent.as_flow().stream_turn(...)` |
+| Crew | `Crew(..., stream=True).kickoff(...)`가 `CrewStreamingOutput`을 반환 |
+
+`agent.kickoff(...)`는 결과만 반환합니다.
+
+대화형 에이전트의 답변이 오래 걸릴 것 같으면 스트림에 [빠른 첫 줄](/edge/ko/guides/agents/conversational-agents#a-quick-first-line)도 포함됩니다. 이 줄은 `response_id`가 `acknowledgement`인 `llm_stream_chunk`입니다.
+
+직접 호출하는 `llm.call(...)`은 계속 최종 조립된 LLM 결과를 반환합니다. LLM 청크를 도착하는 대로 반복 처리하려면 `llm.stream_events(...)`를 사용하세요.
+
+## 관련 가이드
+
+- [스트림 소비하기](/edge/en/learn/consuming-streams)
+- [스트리밍 런타임 계약](/edge/ko/learn/streaming-runtime-contract)
+- [스트리밍 Flow 실행](/edge/en/learn/streaming-flow-execution)
+- [스트리밍 Crew 실행](/edge/ko/learn/streaming-crew-execution)

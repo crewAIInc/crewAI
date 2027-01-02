@@ -1,0 +1,114 @@
+---
+title: 모델 라우팅
+description: 에이전트에 여러 모델을 지정하고 실행마다 알맞은 모델이 선택되게 합니다.
+icon: shuffle
+mode: "wide"
+---
+
+대부분의 요청에는 가장 강력한 모델이 필요하지 않습니다. 에이전트에 여러 모델을 지정하면 실행마다 하나가 선택됩니다. 실행은 `kickoff()`, crew 작업 또는 채팅 턴 하나를 뜻합니다. 간단한 요청은 빠르고 저렴한 모델이, 어려운 요청은 강력한 모델이 처리합니다.
+
+## 에이전트에 여러 모델 지정하기
+
+각 모델의 이름과 사용할 때를 적으세요:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+모델은 이 메모를 근거로 선택됩니다. 따라서 모델이 아니라 작업에 대해 적으세요.
+
+모델을 지정하는 다른 방법은 다음과 같습니다:
+
+<Tabs>
+  <Tab title="모델별 설정">
+    모델에 별도 설정이 필요하면 객체를 전달하고 메모는 `when`에 넣으세요:
+
+    ```python Code
+    llm={
+        "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    }
+    ```
+  </Tab>
+  <Tab title="메모 없는 목록">
+    가벼운 모델부터 순서대로 나열하세요. 두 번째 이후의 모델은 앞의 모델이 틀릴 가능성이 높은 작업에만 사용됩니다. 목록에는 `LLM` 객체도 넣을 수 있습니다:
+
+    ```python Code
+    llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+    ```
+  </Tab>
+  <Tab title="agent.json">
+    가벼운 모델부터 순서대로 나열하세요. 각 모델에 `model`, `when`에 적는 메모, 필요한 설정을 지정합니다:
+
+    ```json agent.json
+    {
+      "llm": [
+        {
+          "model": "gpt-6-luna",
+          "when": "Everyday requests: lookups, short replies, scheduling",
+          "reasoning_effort": "low"
+        },
+        {
+          "model": "anthropic/claude-sonnet-5-6",
+          "when": "Long documents, contracts and careful writing"
+        }
+      ]
+    }
+    ```
+
+    `model` 키가 있는 `llm` 객체는 모델 하나이고, 목록은 여러 모델입니다.
+  </Tab>
+</Tabs>
+
+## 모델을 고르는 주체 정하기 {#choose-what-picks}
+
+`router_llm`을 설정하지 않으면 `llm`의 첫 번째 모델이 선택합니다:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+선택은 작업이 시작되기 전에 이루어지므로 사용자는 그동안 기다립니다. **결정 모델**을 쓰면 이 시간이 짧아집니다. 결정 모델은 글을 쓰는 대신 "이 중 무엇이 맞는가?"라는 질문 하나에 답합니다.
+
+| `router_llm` | 선택 방식 | 필요한 것 |
+|---|---|---|
+| `"gpt-6-luna"` | OpenAI의 Decisions API | `OPENAI_API_KEY` |
+| `"typesafe-ai/jev-latest"` | TypeSafe의 Jev | `uv add typesafe-sdk`와 `TYPESAFE_API_KEY` |
+| 그 밖의 모델 | 일반 요청, 대체로 더 느림 | 해당 제공자의 키 |
+
+OpenAI 모델이면 OpenAI의 Decisions API가 지원하는지 CrewAI가 한 번 확인하고, 지원하면 그 API를 사용합니다. `llm`의 첫 번째 모델이 선택할 때도 마찬가지입니다.
+
+<Note>
+선택하는 모델은 에이전트의 역할과 목표, 그리고 작업 내용이나 최근 메시지 몇 개를 읽습니다. `router_llm`이 다른 제공자의 모델이면 그 제공자에게도 이 내용이 전달됩니다.
+</Note>
+
+## 동작 방식 {#what-to-expect}
+
+- **실행 전체에서 같은 모델을 사용합니다.** 승인 후 이어지는 실행도 마찬가지입니다. 다음 실행에서는 다시 선택합니다.
+- **선택에 실패해도 실행은 중단되지 않습니다.** 선택에 실패하거나 15초가 넘게 걸리면 첫 번째 모델로 실행하고 경고를 기록합니다.
+- **모든 모델에 키가 필요합니다.** 하나라도 API 키가 없으면 첫 실행이 실패합니다.
+- **`agent.llm`은 항상 첫 번째 모델입니다.** 다른 모델로 바꾸면 선택 기능이 꺼집니다.
+- **토큰 사용량에는 모든 모델이 포함됩니다.** 모델을 고르는 요청도 포함됩니다. Jev 자체의 사용량은 포함되지 않습니다.
+- **`before_llm_call` 훅**은 모델을 고르는 요청에도 적용됩니다.
+- **체크포인트:** 이런 작업이 실행되는 동안 만든 crew 체크포인트는 작업을 중간부터 이어 가지 않고 처음부터 다시 시작합니다.
+
+스트리밍 채팅에서는 같은 요청이 사용자에게 [빠른 첫 줄](/edge/ko/guides/agents/conversational-agents#a-quick-first-line)을 먼저 보여 줄지도 결정합니다.

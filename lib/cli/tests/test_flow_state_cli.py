@@ -397,15 +397,12 @@ def test_reads_a_store_written_by_sqlite_flow_persistence(tmp_path: Path) -> Non
 
 @pytest.fixture
 def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the default store at tmp_path the way appdirs would resolve it."""
-    calls: list[tuple[str, str]] = []
-
-    def fake_user_data_dir(app_name: str, app_author: str) -> str:
-        calls.append((app_name, app_author))
-        return str(tmp_path / "data" / app_author / app_name)
-
+    """Point the default store at tmp_path."""
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "my_project")
-    monkeypatch.setattr("crewai_core.paths.appdirs.user_data_dir", fake_user_data_dir)
+    monkeypatch.setattr(
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / "data" / "CrewAI" / app),
+    )
     return tmp_path / "data" / "CrewAI" / "my_project"
 
 
