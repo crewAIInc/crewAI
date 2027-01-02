@@ -182,6 +182,16 @@ def format_description_for_llm(
     )
 
 
+class _ToolInvocationConfig(dict[str, Any]):
+    """Keep dispatch state local to one ToolUsage call, outside the tool arguments."""
+
+    rejected_before_dispatch: bool = False
+
+
+class ToolArgumentsError(ValueError):
+    """The arguments were rejected before the tool function was called."""
+
+
 class ToolUsageLimitExceededError(Exception):
     """Exception raised when a tool has reached its maximum usage limit."""
 
@@ -366,7 +376,9 @@ class CrewStructuredTool(BaseModel):
             try:
                 raw_args = json.loads(raw_args)
             except json.JSONDecodeError as e:
-                raise ValueError(f"Failed to parse arguments as JSON: {e}") from e
+                raise ToolArgumentsError(
+                    f"Failed to parse arguments as JSON: {e}"
+                ) from e
 
         if not self.args_schema:
             return raw_args if isinstance(raw_args, dict) else {}
@@ -375,7 +387,28 @@ class CrewStructuredTool(BaseModel):
             return dict(validated_args.model_dump())
         except Exception as e:
             hint = build_schema_hint(self.args_schema)
-            raise ValueError(f"Arguments validation failed: {e}{hint}") from e
+            raise ToolArgumentsError(f"Arguments validation failed: {e}{hint}") from e
+
+    def _prepare_invocation(
+        self, input: str | dict[str, Any], config: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """Validate and reserve a use before crossing the retry boundary."""
+        try:
+            parsed_args = self._parse_args(input)
+
+            if self.has_reached_max_usage_count():
+                raise ToolUsageLimitExceededError(
+                    f"Tool '{sanitize_tool_name(self.name)}' has reached its maximum usage limit of {self.max_usage_count}. You should not use the {sanitize_tool_name(self.name)} tool again."
+                )
+        except (ToolArgumentsError, ToolUsageLimitExceededError):
+            if isinstance(config, _ToolInvocationConfig):
+                config.rejected_before_dispatch = True
+            raise
+
+        self._increment_usage_count()
+        if isinstance(config, _ToolInvocationConfig):
+            config.rejected_before_dispatch = False
+        return parsed_args
 
     async def ainvoke(
         self,
@@ -393,14 +426,7 @@ class CrewStructuredTool(BaseModel):
         Returns:
             The result of the tool execution
         """
-        parsed_args = self._parse_args(input)
-
-        if self.has_reached_max_usage_count():
-            raise ToolUsageLimitExceededError(
-                f"Tool '{sanitize_tool_name(self.name)}' has reached its maximum usage limit of {self.max_usage_count}. You should not use the {sanitize_tool_name(self.name)} tool again."
-            )
-
-        self._increment_usage_count()
+        parsed_args = self._prepare_invocation(input, config)
 
         try:
             if inspect.iscoroutinefunction(self.func):
@@ -427,14 +453,7 @@ class CrewStructuredTool(BaseModel):
         **kwargs: Any,
     ) -> Any:
         """Main method for tool execution."""
-        parsed_args = self._parse_args(input)
-
-        if self.has_reached_max_usage_count():
-            raise ToolUsageLimitExceededError(
-                f"Tool '{sanitize_tool_name(self.name)}' has reached its maximum usage limit of {self.max_usage_count}. You should not use the {sanitize_tool_name(self.name)} tool again."
-            )
-
-        self._increment_usage_count()
+        parsed_args = self._prepare_invocation(input, config)
 
         if inspect.iscoroutinefunction(self.func):
             return asyncio.run(self.func(**parsed_args, **kwargs))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import datetime
 from difflib import SequenceMatcher
+import inspect
 import json
 from json import JSONDecodeError
 from textwrap import dedent
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from crewai_core.printer import PRINTER
 import json5
 from json_repair import repair_json
+from pydantic import AliasChoices, AliasPath
 
 from crewai.agents.parser import AgentAction
 from crewai.events.event_bus import crewai_event_bus
@@ -24,7 +26,11 @@ from crewai.events.types.tool_usage_events import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools.base_tool import never_cached
-from crewai.tools.structured_tool import CrewStructuredTool
+from crewai.tools.structured_tool import (
+    CrewStructuredTool,
+    ToolUsageLimitExceededError,
+    _ToolInvocationConfig,
+)
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
 from crewai.tools.tool_failure import (
     ToolFailure,
@@ -73,6 +79,56 @@ OPENAI_BIGGER_MODELS: list[
 
 
 _RAW_RESULT_UNSET = object()
+
+
+def _outcome_unknown(config: _ToolInvocationConfig | None) -> bool:
+    # A nested call can reject its arguments after the parent wrote, even
+    # when both calls use the same tool. If a subclass drops the config,
+    # we have no evidence that this particular call was rejected.
+    return config is not None and not config.rejected_before_dispatch
+
+
+def _filter_arguments(
+    tool: CrewStructuredTool, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Drop arguments the schema does not know, unless schema and tool both accept extras."""
+    schema = tool.args_schema
+    if schema is None:
+        return dict(arguments)
+    config = schema.model_config
+    if config.get("extra") == "allow" and any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in inspect.signature(tool.func).parameters.values()
+    ):
+        return dict(arguments)
+    # JSON Schema may list only the first validation alias. Keep each
+    # accepted top-level key and let Pydantic resolve paths and precedence.
+    accepted = set(schema.model_json_schema()["properties"])
+    for field in schema.model_fields.values():
+        alias = field.validation_alias
+        if isinstance(alias, AliasChoices):
+            accepted.update(path[0] for path in alias.convert_to_aliases())
+        elif isinstance(alias, AliasPath):
+            accepted.add(alias.path[0])
+    if config.get("populate_by_name") or config.get("validate_by_name"):
+        accepted |= set(schema.model_fields)
+    return {k: v for k, v in arguments.items() if k in accepted}
+
+
+def _execution_error(
+    tool: CrewStructuredTool, error: Exception, *, outcome_unknown: bool
+) -> tuple[str, ToolFailure]:
+    """Keep the observation and structured failure consistent if the outcome is unknown."""
+    failure = failure_from_exception(error)
+    name = sanitize_tool_name(tool.name)
+    if outcome_unknown:
+        message = I18N_DEFAULT.errors("tool_usage_outcome_unknown").format(
+            tool=name, error=failure.message
+        )
+        return message, failure.model_copy(update={"message": message})
+    return I18N_DEFAULT.errors("tool_usage_exception").format(
+        error=error, tool=name, tool_inputs=tool.formatted_description
+    ), failure
 
 
 class ToolUsageError(Exception):
@@ -343,6 +399,7 @@ class ToolUsage:
                 )
                 result = self._format_result(result=result)
             elif result is None:
+                invocation: _ToolInvocationConfig | None = None
                 try:
                     if sanitize_tool_name(calling.tool_name) in [
                         sanitize_tool_name("Delegate work to coworker"),
@@ -360,24 +417,24 @@ class ToolUsage:
 
                     if calling.arguments:
                         try:
-                            acceptable_args = tool.args_schema.model_json_schema()[
-                                "properties"
-                            ].keys()
-                            arguments = {
-                                k: v
-                                for k, v in calling.arguments.items()
-                                if k in acceptable_args
-                            }
+                            arguments = _filter_arguments(tool, calling.arguments)
+                            invocation = _ToolInvocationConfig(fingerprint_config)
                             result = await tool.ainvoke(
-                                input=arguments, config=fingerprint_config
+                                input=arguments, config=invocation
                             )
-                        except Exception:
+                        except Exception as exc:
+                            if _outcome_unknown(invocation) or isinstance(
+                                exc, ToolUsageLimitExceededError
+                            ):
+                                raise
                             arguments = calling.arguments
+                            invocation = _ToolInvocationConfig(fingerprint_config)
                             result = await tool.ainvoke(
-                                input=arguments, config=fingerprint_config
+                                input=arguments, config=invocation
                             )
                     else:
-                        result = await tool.ainvoke(input={}, config=fingerprint_config)
+                        invocation = _ToolInvocationConfig(fingerprint_config)
+                        result = await tool.ainvoke(input={}, config=invocation)
 
                     if self.tools_handler:
                         should_cache = True
@@ -441,23 +498,23 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    if self._run_attempts > self._max_parsing_attempts:
+                    outcome_unknown = _outcome_unknown(invocation)
+                    if (
+                        outcome_unknown
+                        or isinstance(e, ToolUsageLimitExceededError)
+                        or self._run_attempts > self._max_parsing_attempts
+                    ):
                         self._telemetry.tool_usage_error(
                             llm=self.function_calling_llm,
                             tool_name=sanitize_tool_name(tool.name),
                         )
-                        error_message = I18N_DEFAULT.errors(
-                            "tool_usage_exception"
-                        ).format(
-                            error=e,
-                            tool=sanitize_tool_name(tool.name),
-                            tool_inputs=tool.formatted_description,
+                        error_message, self.last_failure = _execution_error(
+                            tool, e, outcome_unknown=outcome_unknown
                         )
                         result = ToolUsageError(
                             f"\n{error_message}.\nMoving on then. {I18N_DEFAULT.slice('format').format(tool_names=self.tools_names)}"
                         ).message
                         self.last_raw_result = result
-                        self.last_failure = failure_from_exception(e)
                         if self.task:
                             self.task.increment_tools_errors()
                         if self.agent and self.agent.verbose:
@@ -587,6 +644,7 @@ class ToolUsage:
                 )
                 result = self._format_result(result=result)
             elif result is None:
+                invocation: _ToolInvocationConfig | None = None
                 try:
                     if sanitize_tool_name(calling.tool_name) in [
                         sanitize_tool_name("Delegate work to coworker"),
@@ -604,24 +662,20 @@ class ToolUsage:
 
                     if calling.arguments:
                         try:
-                            acceptable_args = tool.args_schema.model_json_schema()[
-                                "properties"
-                            ].keys()
-                            arguments = {
-                                k: v
-                                for k, v in calling.arguments.items()
-                                if k in acceptable_args
-                            }
-                            result = tool.invoke(
-                                input=arguments, config=fingerprint_config
-                            )
-                        except Exception:
+                            arguments = _filter_arguments(tool, calling.arguments)
+                            invocation = _ToolInvocationConfig(fingerprint_config)
+                            result = tool.invoke(input=arguments, config=invocation)
+                        except Exception as exc:
+                            if _outcome_unknown(invocation) or isinstance(
+                                exc, ToolUsageLimitExceededError
+                            ):
+                                raise
                             arguments = calling.arguments
-                            result = tool.invoke(
-                                input=arguments, config=fingerprint_config
-                            )
+                            invocation = _ToolInvocationConfig(fingerprint_config)
+                            result = tool.invoke(input=arguments, config=invocation)
                     else:
-                        result = tool.invoke(input={}, config=fingerprint_config)
+                        invocation = _ToolInvocationConfig(fingerprint_config)
+                        result = tool.invoke(input={}, config=invocation)
 
                     if self.tools_handler:
                         should_cache = True
@@ -685,23 +739,23 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    if self._run_attempts > self._max_parsing_attempts:
+                    outcome_unknown = _outcome_unknown(invocation)
+                    if (
+                        outcome_unknown
+                        or isinstance(e, ToolUsageLimitExceededError)
+                        or self._run_attempts > self._max_parsing_attempts
+                    ):
                         self._telemetry.tool_usage_error(
                             llm=self.function_calling_llm,
                             tool_name=sanitize_tool_name(tool.name),
                         )
-                        error_message = I18N_DEFAULT.errors(
-                            "tool_usage_exception"
-                        ).format(
-                            error=e,
-                            tool=sanitize_tool_name(tool.name),
-                            tool_inputs=tool.formatted_description,
+                        error_message, self.last_failure = _execution_error(
+                            tool, e, outcome_unknown=outcome_unknown
                         )
                         result = ToolUsageError(
                             f"\n{error_message}.\nMoving on then. {I18N_DEFAULT.slice('format').format(tool_names=self.tools_names)}"
                         ).message
                         self.last_raw_result = result
-                        self.last_failure = failure_from_exception(e)
                         if self.task:
                             self.task.increment_tools_errors()
                         if self.agent and self.agent.verbose:
