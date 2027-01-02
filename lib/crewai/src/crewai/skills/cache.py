@@ -6,13 +6,17 @@ One version is stored per skill (last install wins).
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
 import tarfile
+from tempfile import TemporaryDirectory
 from typing import TypedDict
 import zipfile
+
+from crewai_core.lock_store import lock as store_lock
 
 from crewai.skills.validation import versions_match
 
@@ -39,6 +43,27 @@ class SkillCacheManager:
 
     def _skill_dir(self, org: str, name: str) -> Path:
         return self._root / org / name
+
+    def _lock_name(self, kind: str, org: str, name: str) -> str:
+        # Resolve only the root: on Windows, resolving the skill directory while
+        # store() renames it can return its temporary path, and so another lock.
+        return f"skill-{kind}:{self._root.resolve() / org / name}"
+
+    def entry_lock(self, org: str, name: str) -> AbstractContextManager[None]:
+        """Lock a cached skill's files while they are read or replaced.
+
+        Held by :meth:`store` and :meth:`invalidate`, and not reentrant, so
+        don't call either while holding it.
+        """
+        return store_lock(self._lock_name("entry", org, name))
+
+    def install_lock(self, org: str, name: str) -> AbstractContextManager[None]:
+        """Lock a skill's download, so concurrent first uses fetch it once.
+
+        Separate from :meth:`entry_lock` so that a slow download doesn't block
+        readers of the version already cached. Take this one first.
+        """
+        return store_lock(self._lock_name("install", org, name))
 
     def get_cached_path(
         self, org: str, name: str, version: str | None = None
@@ -85,7 +110,9 @@ class SkillCacheManager:
     ) -> Path:
         """Unpack an archive into the cache and write metadata.
 
-        Uses tarfile with filter='data' for path-traversal protection.
+        Uses tarfile with filter='data' for path-traversal protection. The
+        skill is built in a temporary directory and then renamed into place, so
+        a failed or interrupted install never leaves a partial cache entry.
 
         Args:
             org: Organisation slug.
@@ -96,34 +123,48 @@ class SkillCacheManager:
         Returns:
             Path to the stored skill directory.
         """
-        skill_dir = self._skill_dir(org, name)
-        if skill_dir.exists():
-            import shutil
-
-            shutil.rmtree(skill_dir)
-        skill_dir.mkdir(parents=True, exist_ok=True)
-
         import io
 
-        try:
-            with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
-                try:
-                    tf.extractall(skill_dir, filter="data")
-                except TypeError:
-                    _safe_extractall(tf, skill_dir)
-        except tarfile.TarError:
-            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
-                _safe_extract_zip(zf, skill_dir)
+        skill_dir = self._skill_dir(org, name)
+        skill_dir.parent.mkdir(parents=True, exist_ok=True)
 
-        meta: SkillMetadata = {
-            "org": org,
-            "name": name,
-            "version": version,
-            "installed_at": datetime.now(tz=timezone.utc).isoformat(),
-        }
-        (skill_dir / _META_FILENAME).write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
-        )
+        # Same filesystem as the cache entry, so the renames below are atomic.
+        with TemporaryDirectory(
+            dir=skill_dir.parent, prefix=".install-", ignore_cleanup_errors=True
+        ) as tmp:
+            staged = Path(tmp) / "new"
+            staged.mkdir()
+
+            try:
+                with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+                    try:
+                        tf.extractall(staged, filter="data")
+                    except TypeError:
+                        _safe_extractall(tf, staged)
+            except tarfile.TarError:
+                with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+                    _safe_extract_zip(zf, staged)
+
+            meta: SkillMetadata = {
+                "org": org,
+                "name": name,
+                "version": version,
+                "installed_at": datetime.now(tz=timezone.utc).isoformat(),
+            }
+            (staged / _META_FILENAME).write_text(
+                json.dumps(meta, indent=2), encoding="utf-8"
+            )
+
+            with self.entry_lock(org, name):
+                previous = Path(tmp) / "previous"
+                if skill_dir.exists():
+                    skill_dir.replace(previous)
+                try:
+                    staged.replace(skill_dir)
+                except OSError:
+                    if previous.exists():
+                        previous.replace(skill_dir)
+                    raise
         return skill_dir
 
     def list_cached(self) -> list[SkillMetadata]:
@@ -156,11 +197,12 @@ class SkillCacheManager:
             True if the cache entry existed and was removed, False otherwise.
         """
         skill_dir = self._skill_dir(org, name)
-        if skill_dir.exists():
-            import shutil
+        with self.entry_lock(org, name):
+            if skill_dir.exists():
+                import shutil
 
-            shutil.rmtree(skill_dir)
-            return True
+                shutil.rmtree(skill_dir)
+                return True
         return False
 
 
