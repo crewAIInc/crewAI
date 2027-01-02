@@ -276,6 +276,47 @@ async def test_kickoff_async_runs_on_the_picked_model(light, heavy):
     assert result.raw == "from heavy"
 
 
+def test_a_router_can_return_a_structured_choice_as_a_dict(
+    light: StubLLM, heavy: StubLLM
+) -> None:
+    router = StubLLM("router")
+    agent = make_agent([light, heavy], router_llm=router)
+
+    with patch.object(router, "call", return_value={"model": "heavy"}):
+        result = agent.kickoff("Compare these contracts")
+
+    assert result.raw == "from heavy"
+    assert (light.ran, heavy.ran) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("wait", "model", "expected_wait"),
+    [("yes", "heavy", True), ("no", "heavy", False), ("invalid", "light", False)],
+)
+def test_a_dictionary_choice_validates_the_wait_decision(
+    light: StubLLM, heavy: StubLLM, wait: str, model: str, expected_wait: bool
+) -> None:
+    """Validate both fields when the router also decides whether to wait."""
+    router = StubLLM("router")
+    agent = make_agent([light, heavy], router_llm=router)
+
+    with patch.object(router, "call", return_value={"model": "heavy", "wait": wait}):
+        run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert run.llm.model == model
+    assert run._takes_a_while is expected_wait
+
+
+def test_an_unknown_choice_in_a_dict_falls_back_to_the_first_model(
+    light: StubLLM, heavy: StubLLM
+) -> None:
+    router = StubLLM("router")
+    agent = make_agent([light, heavy], router_llm=router)
+
+    with patch.object(router, "call", return_value={"model": "unlisted"}):
+        assert routed(agent, "hi").llm is light
+
+
 def test_the_decider_reads_the_notes():
     decider = StubLLM("decider", pick="gpt-6-luna")
     agent = make_agent(

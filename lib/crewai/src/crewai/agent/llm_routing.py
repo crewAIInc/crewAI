@@ -405,6 +405,8 @@ def _ask_llm(
         response = llm.call(messages, response_model=answer, from_agent=agent)
     if isinstance(response, str):
         response = answer.model_validate_json(response)
+    elif isinstance(response, dict):
+        response = answer.model_validate(response)
     return {name: cast(str, getattr(response, name)) for name in questions}
 
 
