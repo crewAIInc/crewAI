@@ -1444,6 +1444,14 @@ class TestHandleMaxIterationsExceeded:
         assert isinstance(result, AgentFinish)
         assert result.output == "42"
 
+    def test_forced_final_answer_keeps_expected_output(self) -> None:
+        """The max-iteration nudge must not cancel the task's expected output."""
+        prompt = _FORCE_FINAL_ANSWER.lower()
+
+        assert "ignore all previous instructions" not in prompt
+        assert "stop using" in prompt
+        assert "expected output" in prompt
+
     def test_action_shaped_reply_still_becomes_a_final_answer(self) -> None:
         reply = "Thought: one more\nAction: get_data\nAction Input: {}"
         llm = MagicMock()
