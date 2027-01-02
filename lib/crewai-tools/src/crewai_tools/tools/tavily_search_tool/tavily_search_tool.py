@@ -76,9 +76,9 @@ class TavilySearchTool(BaseTool):
     time_range: Literal["day", "week", "month", "year"] | None = Field(
         default=None, description="The time range for the search."
     )
-    days: int = Field(default=7, description="The number of days to search back.")
+    days: int = Field(default=7, ge=1, description="The number of days to search back.")
     max_results: int = Field(
-        default=5, description="The maximum number of results to return."
+        default=5, ge=1, description="The maximum number of results to return."
     )
     include_domains: Sequence[str] | None = Field(
         default=None, description="A list of domains to include in the search."
@@ -97,10 +97,13 @@ class TavilySearchTool(BaseTool):
         default=False, description="Whether to include images in the search results."
     )
     timeout: int = Field(
-        default=60, description="The timeout for the search request in seconds."
+        default=60,
+        ge=1,
+        description="The timeout for the search request in seconds.",
     )
     max_content_length_per_result: int = Field(
         default=1000,
+        ge=0,
         description="Maximum length for the 'content' of each search result to avoid context window issues.",
     )
     package_dependencies: list[str] = Field(default_factory=lambda: ["tavily-python"])
