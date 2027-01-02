@@ -1,7 +1,8 @@
+import re
 from typing import Any, Dict, List, Union
 
 import pytest
-from crewai.utilities.string_utils import interpolate_only
+from crewai.utilities.string_utils import interpolate_only, sanitize_tool_name
 
 
 class TestInterpolateOnly:
@@ -184,3 +185,32 @@ class TestInterpolateOnly:
             interpolate_only(template, inputs)
 
         assert "inputs dictionary cannot be empty" in str(excinfo.value).lower()
+
+
+class TestSanitizeToolName:
+    """The sanitized name is what every provider receives as a function name."""
+
+    def test_a_name_with_no_ascii_characters_still_gets_a_function_name(self):
+        from crewai.llms.providers.utils.common import validate_function_name
+
+        name = sanitize_tool_name("天气查询")
+
+        assert name
+        assert re.fullmatch(r"[a-z_][a-z0-9_]{0,63}", name)
+        assert validate_function_name(name) == name
+
+    def test_two_different_non_ascii_names_do_not_collide(self):
+        assert sanitize_tool_name("天气查询") != sanitize_tool_name("会話")
+
+    def test_the_stand_in_is_stable_across_calls(self):
+        assert sanitize_tool_name("天气查询") == sanitize_tool_name("天气查询")
+
+    def test_ascii_names_keep_their_behaviour(self):
+        assert sanitize_tool_name("Get Weather") == "get_weather"
+        assert sanitize_tool_name("123") == "_123"
+
+    def test_an_empty_name_stays_empty(self):
+        # extract_tool_call_info reads "" as "no tool name found", so the
+        # stand-in above must not invent a name for an empty input.
+        assert sanitize_tool_name("") == ""
+        assert sanitize_tool_name("   ") == ""
