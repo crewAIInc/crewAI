@@ -1,0 +1,40 @@
+---
+title: Blood Browser Scraper
+description: The `BloodBrowserScrapeTool` renders and extracts JavaScript-heavy web pages using Blood Browser.
+icon: globe
+mode: "wide"
+---
+
+# `BloodBrowserScrapeTool`
+
+## Description
+
+`BloodBrowserScrapeTool` uses [Blood Browser](https://github.com/context-dot-dev/blood-browser) (a lightweight 26 MB standalone browser) to render JavaScript pages and return clean `markdown`, `html`, `text`, or `links`—without Chromium installed.
+
+## Installation
+
+Install CrewAI tools and Blood Browser:
+
+```shell
+uv add 'crewai[tools]'
+```
+
+Install `blood-browser` (or run `blood-browser serve` and pass `server_url`):
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
+```
+
+## Example
+
+```python
+from crewai_tools import BloodBrowserScrapeTool
+
+# CLI mode (uses blood-browser on PATH or BLOOD_BROWSER_PATH)
+tool = BloodBrowserScrapeTool(output_format="markdown")
+content = tool.run(website_url="https://example.com")
+
+# Or connect to a running `blood-browser serve` HTTP server
+server_tool = BloodBrowserScrapeTool(server_url="http://127.0.0.1:9222")
+content = server_tool.run(website_url="https://example.com")
+```

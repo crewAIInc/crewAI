@@ -15,6 +15,9 @@ from crewai_tools.tools.azure_documentdb_vector_search_tool import (
     AzureDocumentDBVectorSearchConfig,
     AzureDocumentDBVectorSearchTool,
 )
+from crewai_tools.tools.blood_browser_tool.blood_browser_scrape_tool import (
+    BloodBrowserScrapeTool,
+)
 from crewai_tools.tools.brave_search_tool.brave_image_tool import BraveImageSearchTool
 from crewai_tools.tools.brave_search_tool.brave_llm_context_tool import (
     BraveLLMContextTool,
@@ -246,6 +249,7 @@ __all__ = [
     "AzureDocumentDBVectorSearchTool",
     "BedrockInvokeAgentTool",
     "BedrockKBRetrieverTool",
+    "BloodBrowserScrapeTool",
     "BraveImageSearchTool",
     "BraveLLMContextTool",
     "BraveLocalPOIsDescriptionTool",
