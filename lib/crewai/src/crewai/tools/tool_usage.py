@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import datetime
 from difflib import SequenceMatcher
+import inspect
 import json
 from json import JSONDecodeError
 from textwrap import dedent
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from crewai_core.printer import PRINTER
 import json5
 from json_repair import repair_json
+from pydantic import AliasChoices, AliasPath
 
 from crewai.agents.parser import AgentAction
 from crewai.events.event_bus import crewai_event_bus
@@ -26,7 +28,6 @@ from crewai.telemetry.telemetry import Telemetry
 from crewai.tools.base_tool import never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
-    ToolArgumentsError,
     ToolUsageLimitExceededError,
     _ToolInvocationConfig,
 )
@@ -80,14 +81,38 @@ OPENAI_BIGGER_MODELS: list[
 _RAW_RESULT_UNSET = object()
 
 
-def _outcome_unknown(config: _ToolInvocationConfig | None, error: Exception) -> bool:
-    # A nested tool can reject its arguments or hit its limit after the
-    # outer tool has written. Only the outer call's dispatch state matters.
-    if config is None:
-        return False
-    return config.started or not isinstance(
-        error, (ToolArgumentsError, ToolUsageLimitExceededError)
-    )
+def _outcome_unknown(config: _ToolInvocationConfig | None) -> bool:
+    # A nested call can reject its arguments after the parent wrote, even
+    # when both calls use the same tool. If a subclass drops the config,
+    # we have no evidence that this particular call was rejected.
+    return config is not None and not config.rejected_before_dispatch
+
+
+def _filter_arguments(
+    tool: CrewStructuredTool, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Drop arguments the schema does not know, unless schema and tool both accept extras."""
+    schema = tool.args_schema
+    if schema is None:
+        return dict(arguments)
+    config = schema.model_config
+    if config.get("extra") == "allow" and any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in inspect.signature(tool.func).parameters.values()
+    ):
+        return dict(arguments)
+    # JSON Schema may list only the first validation alias. Keep each
+    # accepted top-level key and let Pydantic resolve paths and precedence.
+    accepted = set(schema.model_json_schema()["properties"])
+    for field in schema.model_fields.values():
+        alias = field.validation_alias
+        if isinstance(alias, AliasChoices):
+            accepted.update(path[0] for path in alias.convert_to_aliases())
+        elif isinstance(alias, AliasPath):
+            accepted.add(alias.path[0])
+    if config.get("populate_by_name") or config.get("validate_by_name"):
+        accepted |= set(schema.model_fields)
+    return {k: v for k, v in arguments.items() if k in accepted}
 
 
 def _execution_error(
@@ -392,20 +417,13 @@ class ToolUsage:
 
                     if calling.arguments:
                         try:
-                            acceptable_args = tool.args_schema.model_json_schema()[
-                                "properties"
-                            ].keys()
-                            arguments = {
-                                k: v
-                                for k, v in calling.arguments.items()
-                                if k in acceptable_args
-                            }
+                            arguments = _filter_arguments(tool, calling.arguments)
                             invocation = _ToolInvocationConfig(fingerprint_config)
                             result = await tool.ainvoke(
                                 input=arguments, config=invocation
                             )
                         except Exception as exc:
-                            if _outcome_unknown(invocation, exc) or isinstance(
+                            if _outcome_unknown(invocation) or isinstance(
                                 exc, ToolUsageLimitExceededError
                             ):
                                 raise
@@ -480,7 +498,7 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    outcome_unknown = _outcome_unknown(invocation, e)
+                    outcome_unknown = _outcome_unknown(invocation)
                     if (
                         outcome_unknown
                         or isinstance(e, ToolUsageLimitExceededError)
@@ -644,18 +662,11 @@ class ToolUsage:
 
                     if calling.arguments:
                         try:
-                            acceptable_args = tool.args_schema.model_json_schema()[
-                                "properties"
-                            ].keys()
-                            arguments = {
-                                k: v
-                                for k, v in calling.arguments.items()
-                                if k in acceptable_args
-                            }
+                            arguments = _filter_arguments(tool, calling.arguments)
                             invocation = _ToolInvocationConfig(fingerprint_config)
                             result = tool.invoke(input=arguments, config=invocation)
                         except Exception as exc:
-                            if _outcome_unknown(invocation, exc) or isinstance(
+                            if _outcome_unknown(invocation) or isinstance(
                                 exc, ToolUsageLimitExceededError
                             ):
                                 raise
@@ -728,7 +739,7 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    outcome_unknown = _outcome_unknown(invocation, e)
+                    outcome_unknown = _outcome_unknown(invocation)
                     if (
                         outcome_unknown
                         or isinstance(e, ToolUsageLimitExceededError)

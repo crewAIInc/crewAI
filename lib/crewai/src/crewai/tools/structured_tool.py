@@ -185,7 +185,7 @@ def format_description_for_llm(
 class _ToolInvocationConfig(dict[str, Any]):
     """Keep dispatch state local to one ToolUsage call, outside the tool arguments."""
 
-    started: bool = False
+    rejected_before_dispatch: bool = False
 
 
 class ToolArgumentsError(ValueError):
@@ -393,16 +393,21 @@ class CrewStructuredTool(BaseModel):
         self, input: str | dict[str, Any], config: dict[str, Any] | None
     ) -> dict[str, Any]:
         """Validate and reserve a use before crossing the retry boundary."""
-        parsed_args = self._parse_args(input)
+        try:
+            parsed_args = self._parse_args(input)
 
-        if self.has_reached_max_usage_count():
-            raise ToolUsageLimitExceededError(
-                f"Tool '{sanitize_tool_name(self.name)}' has reached its maximum usage limit of {self.max_usage_count}. You should not use the {sanitize_tool_name(self.name)} tool again."
-            )
+            if self.has_reached_max_usage_count():
+                raise ToolUsageLimitExceededError(
+                    f"Tool '{sanitize_tool_name(self.name)}' has reached its maximum usage limit of {self.max_usage_count}. You should not use the {sanitize_tool_name(self.name)} tool again."
+                )
+        except (ToolArgumentsError, ToolUsageLimitExceededError):
+            if isinstance(config, _ToolInvocationConfig):
+                config.rejected_before_dispatch = True
+            raise
 
         self._increment_usage_count()
         if isinstance(config, _ToolInvocationConfig):
-            config.started = True
+            config.rejected_before_dispatch = False
         return parsed_args
 
     async def ainvoke(
