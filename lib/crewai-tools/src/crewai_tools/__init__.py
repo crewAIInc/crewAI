@@ -115,6 +115,7 @@ from crewai_tools.tools.jina_scrape_website_tool.jina_scrape_website_tool import
     JinaScrapeWebsiteTool,
 )
 from crewai_tools.tools.json_search_tool.json_search_tool import JSONSearchTool
+from crewai_tools.tools.litwit_tool.litwit_tool import LitWitAttestTool, LitWitVerifyTool
 from crewai_tools.tools.linkup.linkup_search_tool import LinkupSearchTool
 from crewai_tools.tools.llamaindex_tool.llamaindex_tool import LlamaIndexTool
 from crewai_tools.tools.mdx_search_tool.mdx_search_tool import MDXSearchTool
