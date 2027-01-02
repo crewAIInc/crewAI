@@ -53,7 +53,12 @@ class DatabricksQueryToolSchema(BaseModel):
         description="Databricks SQL warehouse ID (optional, defaults to configured warehouse)",
     )
     row_limit: int | None = Field(
-        1000, description="Maximum number of rows to return (default: 1000)"
+        1000,
+        ge=0,
+        description=(
+            "Maximum number of rows to return (default: 1000; "
+            "0 returns no rows, null disables the limit)"
+        ),
     )
 
     @model_validator(mode="after")
@@ -63,9 +68,11 @@ class DatabricksQueryToolSchema(BaseModel):
         if not self.query or not self.query.strip():
             raise ValueError("Query cannot be empty")
 
-        # Add a LIMIT clause to the query if row_limit is provided and query doesn't have one
-        if self.row_limit and "limit" not in self.query.lower():
-            self.query = f"{self.query.rstrip(';')} LIMIT {self.row_limit};"
+        # Add a LIMIT clause to the query if row_limit is provided and query doesn't have one.
+        # row_limit=0 is a real limit (no rows), so test for None, not truthiness.
+        if self.row_limit is not None and "limit" not in self.query.lower():
+            base_query = self.query.strip().rstrip(";").rstrip()
+            self.query = f"{base_query} LIMIT {self.row_limit};"
 
         return self
 
@@ -241,6 +248,7 @@ class DatabricksQueryTool(BaseTool):
             catalog = validated_input.catalog
             db_schema = validated_input.db_schema
             warehouse_id = validated_input.warehouse_id
+            row_limit = validated_input.row_limit
 
             if warehouse_id is None:
                 return "SQL warehouse ID must be provided either as a parameter or as a default."
@@ -634,7 +642,10 @@ class DatabricksQueryTool(BaseTool):
                                     row["Title"] = f"[INCOMPLETE] {row.get('Title')}"
 
                         # Ensure we respect the row limit
-                        if row_limit and len(reconstructed_rows) > row_limit:
+                        if (
+                            row_limit is not None
+                            and len(reconstructed_rows) > row_limit
+                        ):
                             reconstructed_rows = reconstructed_rows[:row_limit]
 
                         chunk_results = reconstructed_rows
