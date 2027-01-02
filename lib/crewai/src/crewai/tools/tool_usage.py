@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import datetime
 from difflib import SequenceMatcher
 import json
@@ -25,7 +24,12 @@ from crewai.events.types.tool_usage_events import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools.base_tool import never_cached
-from crewai.tools.structured_tool import CrewStructuredTool
+from crewai.tools.structured_tool import (
+    CrewStructuredTool,
+    ToolArgumentsError,
+    ToolUsageLimitExceededError,
+    _ToolInvocationConfig,
+)
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
 from crewai.tools.tool_failure import (
     ToolFailure,
@@ -74,19 +78,26 @@ OPENAI_BIGGER_MODELS: list[
 
 
 _RAW_RESULT_UNSET = object()
-# On Python 3.10 asyncio.TimeoutError is distinct from the built-in.
-# A timeout can follow a successful write, so neither retry path is safe.
-_TIMEOUT_ERRORS = (TimeoutError, asyncio.TimeoutError)
+
+
+def _outcome_unknown(config: _ToolInvocationConfig | None, error: Exception) -> bool:
+    # A nested tool can reject its arguments or hit its limit after the
+    # outer tool has written. Only the outer call's dispatch state matters.
+    if config is None:
+        return False
+    return config.started or not isinstance(
+        error, (ToolArgumentsError, ToolUsageLimitExceededError)
+    )
 
 
 def _execution_error(
-    tool: CrewStructuredTool, error: Exception, *, timed_out: bool
+    tool: CrewStructuredTool, error: Exception, *, outcome_unknown: bool
 ) -> tuple[str, ToolFailure]:
-    """Keep the agent's observation and structured failure consistent on timeout."""
+    """Keep the observation and structured failure consistent if the outcome is unknown."""
     failure = failure_from_exception(error)
     name = sanitize_tool_name(tool.name)
-    if timed_out:
-        message = I18N_DEFAULT.errors("tool_usage_timeout").format(
+    if outcome_unknown:
+        message = I18N_DEFAULT.errors("tool_usage_outcome_unknown").format(
             tool=name, error=failure.message
         )
         return message, failure.model_copy(update={"message": message})
@@ -363,7 +374,7 @@ class ToolUsage:
                 )
                 result = self._format_result(result=result)
             elif result is None:
-                invocation_started = False
+                invocation: _ToolInvocationConfig | None = None
                 try:
                     if sanitize_tool_name(calling.tool_name) in [
                         sanitize_tool_name("Delegate work to coworker"),
@@ -389,21 +400,23 @@ class ToolUsage:
                                 for k, v in calling.arguments.items()
                                 if k in acceptable_args
                             }
-                            invocation_started = True
+                            invocation = _ToolInvocationConfig(fingerprint_config)
                             result = await tool.ainvoke(
-                                input=arguments, config=fingerprint_config
+                                input=arguments, config=invocation
                             )
                         except Exception as exc:
-                            if invocation_started and isinstance(exc, _TIMEOUT_ERRORS):
+                            if _outcome_unknown(invocation, exc) or isinstance(
+                                exc, ToolUsageLimitExceededError
+                            ):
                                 raise
                             arguments = calling.arguments
-                            invocation_started = True
+                            invocation = _ToolInvocationConfig(fingerprint_config)
                             result = await tool.ainvoke(
-                                input=arguments, config=fingerprint_config
+                                input=arguments, config=invocation
                             )
                     else:
-                        invocation_started = True
-                        result = await tool.ainvoke(input={}, config=fingerprint_config)
+                        invocation = _ToolInvocationConfig(fingerprint_config)
+                        result = await tool.ainvoke(input={}, config=invocation)
 
                     if self.tools_handler:
                         should_cache = True
@@ -467,14 +480,18 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    timed_out = invocation_started and isinstance(e, _TIMEOUT_ERRORS)
-                    if timed_out or self._run_attempts > self._max_parsing_attempts:
+                    outcome_unknown = _outcome_unknown(invocation, e)
+                    if (
+                        outcome_unknown
+                        or isinstance(e, ToolUsageLimitExceededError)
+                        or self._run_attempts > self._max_parsing_attempts
+                    ):
                         self._telemetry.tool_usage_error(
                             llm=self.function_calling_llm,
                             tool_name=sanitize_tool_name(tool.name),
                         )
                         error_message, self.last_failure = _execution_error(
-                            tool, e, timed_out=timed_out
+                            tool, e, outcome_unknown=outcome_unknown
                         )
                         result = ToolUsageError(
                             f"\n{error_message}.\nMoving on then. {I18N_DEFAULT.slice('format').format(tool_names=self.tools_names)}"
@@ -609,7 +626,7 @@ class ToolUsage:
                 )
                 result = self._format_result(result=result)
             elif result is None:
-                invocation_started = False
+                invocation: _ToolInvocationConfig | None = None
                 try:
                     if sanitize_tool_name(calling.tool_name) in [
                         sanitize_tool_name("Delegate work to coworker"),
@@ -635,21 +652,19 @@ class ToolUsage:
                                 for k, v in calling.arguments.items()
                                 if k in acceptable_args
                             }
-                            invocation_started = True
-                            result = tool.invoke(
-                                input=arguments, config=fingerprint_config
-                            )
+                            invocation = _ToolInvocationConfig(fingerprint_config)
+                            result = tool.invoke(input=arguments, config=invocation)
                         except Exception as exc:
-                            if invocation_started and isinstance(exc, _TIMEOUT_ERRORS):
+                            if _outcome_unknown(invocation, exc) or isinstance(
+                                exc, ToolUsageLimitExceededError
+                            ):
                                 raise
                             arguments = calling.arguments
-                            invocation_started = True
-                            result = tool.invoke(
-                                input=arguments, config=fingerprint_config
-                            )
+                            invocation = _ToolInvocationConfig(fingerprint_config)
+                            result = tool.invoke(input=arguments, config=invocation)
                     else:
-                        invocation_started = True
-                        result = tool.invoke(input={}, config=fingerprint_config)
+                        invocation = _ToolInvocationConfig(fingerprint_config)
+                        result = tool.invoke(input={}, config=invocation)
 
                     if self.tools_handler:
                         should_cache = True
@@ -713,14 +728,18 @@ class ToolUsage:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
                     self._run_attempts += 1
-                    timed_out = invocation_started and isinstance(e, _TIMEOUT_ERRORS)
-                    if timed_out or self._run_attempts > self._max_parsing_attempts:
+                    outcome_unknown = _outcome_unknown(invocation, e)
+                    if (
+                        outcome_unknown
+                        or isinstance(e, ToolUsageLimitExceededError)
+                        or self._run_attempts > self._max_parsing_attempts
+                    ):
                         self._telemetry.tool_usage_error(
                             llm=self.function_calling_llm,
                             tool_name=sanitize_tool_name(tool.name),
                         )
                         error_message, self.last_failure = _execution_error(
-                            tool, e, timed_out=timed_out
+                            tool, e, outcome_unknown=outcome_unknown
                         )
                         result = ToolUsageError(
                             f"\n{error_message}.\nMoving on then. {I18N_DEFAULT.slice('format').format(tool_names=self.tools_names)}"
