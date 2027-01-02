@@ -2171,6 +2171,7 @@ def _resolve_custom_tool(tool_name: str, project_root: Path | None = None) -> An
 
         from crewai.tools.base_tool import BaseTool
 
+        imported_cls: type[Any] | None = None
         for attr_name in dir(module):
             attr = getattr(module, attr_name)
             if (
@@ -2181,7 +2182,12 @@ def _resolve_custom_tool(tool_name: str, project_root: Path | None = None) -> An
                 # Concrete subclasses supply name/description defaults that
                 # BaseTool's signature requires.
                 tool_cls: type[Any] = attr
-                return tool_cls()
+                if tool_cls.__module__ == module.__name__:
+                    return tool_cls()
+                imported_cls = imported_cls or tool_cls
+        # The file defines no tool of its own, so use one it re-exports.
+        if imported_cls is not None:
+            return imported_cls()
         raise JSONProjectError(
             f"No BaseTool subclass found in {tool_file}. Custom tools must "
             f"define a class inheriting from crewai.tools.BaseTool."

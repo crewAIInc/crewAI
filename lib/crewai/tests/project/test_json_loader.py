@@ -839,6 +839,44 @@ class TestResolveTools:
         assert len(tools) == 1
         assert tools[0].name == "echo"
 
+    def test_custom_tool_prefers_class_defined_in_file(self, tmp_path, monkeypatch):
+        from crewai.project.json_loader import _resolve_tools
+
+        monkeypatch.chdir(tmp_path)
+        tools_dir = tmp_path / "tools"
+        tools_dir.mkdir()
+        # AddImageTool sorts before EchoTool, so name order would pick the import.
+        (tools_dir / "echo.py").write_text(
+            "from crewai.tools.agent_tools.add_image_tool import AddImageTool\n"
+            "from crewai.tools.base_tool import BaseTool\n"
+            "\n"
+            "class EchoTool(BaseTool):\n"
+            "    name: str = 'echo'\n"
+            "    description: str = 'echo input'\n"
+            "\n"
+            "    def _run(self, text: str) -> str:\n"
+            "        return text\n"
+        )
+
+        tools = _resolve_tools(["custom:echo"])
+
+        assert [tool.name for tool in tools] == ["echo"]
+
+    def test_custom_tool_file_can_reexport_a_tool(self, tmp_path, monkeypatch):
+        from crewai.project.json_loader import _resolve_tools
+        from crewai.tools.agent_tools.add_image_tool import AddImageTool
+
+        monkeypatch.chdir(tmp_path)
+        tools_dir = tmp_path / "tools"
+        tools_dir.mkdir()
+        (tools_dir / "image.py").write_text(
+            "from crewai.tools.agent_tools.add_image_tool import AddImageTool\n"
+        )
+
+        tools = _resolve_tools(["custom:image"])
+
+        assert [type(tool) for tool in tools] == [AddImageTool]
+
     def test_serialized_tool_dicts_pass_through(self):
         from crewai.project.json_loader import _resolve_tools
 
