@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+import threading
+import time
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
+from crewai import Agent
 from crewai.context import platform_context
 from crewai.skills.cache import SkillCacheManager
 from crewai.skills.models import METADATA
@@ -261,6 +265,67 @@ class TestResolveRegistryRef:
             skill = resolve_registry_ref("@acme/cached-skill")
 
         assert skill.name == "cached-skill"
+
+    def test_concurrent_first_use_downloads_the_skill_once(
+        self, tmp_path: Path
+    ) -> None:
+        agents = 4
+        start = threading.Barrier(agents)
+        api = _stub_api("my-skill")
+
+        def slow_get_skill(*args: object, **kwargs: object) -> MagicMock:
+            time.sleep(0.05)
+            return _skill_response("my-skill")
+
+        api.get_skill.side_effect = slow_get_skill
+
+        def resolve(_: int) -> str | None:
+            start.wait(timeout=10)
+            return resolve_registry_ref("@acme/my-skill").instructions
+
+        with _resolving(tmp_path, api), ThreadPoolExecutor(agents) as pool:
+            instructions = list(pool.map(resolve, range(agents)))
+
+        assert instructions == ["Instructions."] * agents
+        api.get_skill.assert_called_once()
+
+    def test_creating_an_agent_downloads_its_skill_once(self, tmp_path: Path) -> None:
+        # The agent's first event resolves the skill again on the same thread,
+        # which must neither deadlock nor download it twice.
+        api = _stub_api("my-skill")
+
+        with _resolving(tmp_path, api):
+            agent = Agent(
+                role="Writer", goal="Write", backstory="Writes", skills=["@acme/my-skill"]
+            )
+
+        assert [skill.name for skill in agent.skills or []] == ["my-skill"]
+        api.get_skill.assert_called_once()
+
+    def test_a_slow_download_does_not_block_the_cached_version(
+        self, tmp_path: Path
+    ) -> None:
+        cache = _cache(tmp_path)
+        cache.store("acme", "my-skill", "1.0.0", _skill_archive("my-skill"))
+        downloading, finish = threading.Event(), threading.Event()
+        api = _stub_api("my-skill")
+
+        def blocked_get_skill(*args: object, **kwargs: object) -> MagicMock:
+            downloading.set()
+            assert finish.wait(timeout=30)
+            return _skill_response("my-skill", "2.0.0")
+
+        api.get_skill.side_effect = blocked_get_skill
+
+        with _resolving(tmp_path, api, cache), ThreadPoolExecutor(2) as pool:
+            try:
+                newer = pool.submit(resolve_registry_ref, "@acme/my-skill@2.0.0")
+                assert downloading.wait(timeout=10)
+                cached = pool.submit(resolve_registry_ref, "@acme/my-skill@1.0.0")
+                assert cached.result(timeout=10).name == "my-skill"
+            finally:
+                finish.set()
+            assert newer.result(timeout=10).name == "my-skill"
 
 
 class TestResolveVersionPinnedRef:

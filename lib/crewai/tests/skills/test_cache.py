@@ -6,6 +6,9 @@ import gzip
 import io
 import json
 import tarfile
+import threading
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -199,6 +202,63 @@ class TestSkillCacheManager:
         dest = cache.store("acme", "my-skill", None, archive)
         meta = json.loads((dest / ".crewai_meta.json").read_text())
         assert meta["version"] is None
+
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            b"not an archive",
+            _make_tar_gz({"SKILL.md": "partial", "../escape.txt": "x"}),
+        ],
+        ids=["unreadable", "rejected-member"],
+    )
+    def test_failed_store_keeps_the_installed_skill(
+        self, tmp_path: Path, broken: bytes
+    ) -> None:
+        cache = SkillCacheManager(cache_root=tmp_path)
+        dest = cache.store(
+            "acme", "my-skill", "1.0.0", _make_tar_gz({"SKILL.md": "v1", "a.txt": "a"})
+        )
+        before = {path.name: path.read_bytes() for path in dest.iterdir()}
+
+        with pytest.raises((ValueError, tarfile.TarError, zipfile.BadZipFile)):
+            cache.store("acme", "my-skill", "2.0.0", broken)
+
+        assert {path.name: path.read_bytes() for path in dest.iterdir()} == before
+        assert list(dest.parent.iterdir()) == [dest]
+
+    def test_failed_first_store_is_a_cache_miss(self, tmp_path: Path) -> None:
+        cache = SkillCacheManager(cache_root=tmp_path)
+
+        with pytest.raises(zipfile.BadZipFile):
+            cache.store("acme", "my-skill", "1.0.0", b"not an archive")
+
+        assert cache.get_cached_path("acme", "my-skill") is None
+        assert list((tmp_path / "acme").iterdir()) == []
+
+    def test_concurrent_stores_leave_one_complete_skill(self, tmp_path: Path) -> None:
+        cache = SkillCacheManager(cache_root=tmp_path)
+        archives = {
+            version: _make_tar_gz(
+                {"SKILL.md": version}
+                | {f"references/{i}.md": version for i in range(20)}
+            )
+            for version in ("1.0.0", "2.0.0", "3.0.0", "4.0.0")
+        }
+        start = threading.Barrier(len(archives))
+
+        def store(version: str) -> None:
+            start.wait(timeout=10)
+            cache.store("acme", "my-skill", version, archives[version])
+
+        with ThreadPoolExecutor(len(archives)) as pool:
+            list(pool.map(store, archives))
+
+        dest = tmp_path / "acme" / "my-skill"
+        version = json.loads((dest / ".crewai_meta.json").read_text())["version"]
+        references = list((dest / "references").iterdir())
+        assert len(references) == 20
+        assert {path.read_text() for path in references} == {version}
+        assert list(dest.parent.iterdir()) == [dest]
 
 
 def test_safe_extractall_blocks_symlink_escaping_cache_destination(

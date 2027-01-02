@@ -150,15 +150,9 @@ def resolve_registry_ref(
             return activate_skill(skill, source=source) if activate else skill
 
     cache = SkillCacheManager()
-    cached_path = cache.get_cached_path(org, name, version=version)
-    if cached_path is not None and (cached_path / "SKILL.md").exists():
-        # get_cached_path already matched the pin against the version the cache
-        # recorded when it stored the archive, which is authoritative. Checking
-        # the frontmatter as well would miss on every skill that doesn't declare
-        # metadata.version and re-download it on each resolution.
-        skill = _load_skill(cached_path)
-        if skill is not None:
-            return activate_skill(skill, source=source) if activate else skill
+    skill = _load_cached_skill(cache, org, name, version)
+    if skill is not None:
+        return activate_skill(skill, source=source) if activate else skill
 
     return download_skill(
         org,
@@ -166,7 +160,23 @@ def resolve_registry_ref(
         source=source,
         version=version,
         activate=activate,
+        reuse_cached=True,
     )
+
+
+def _load_cached_skill(
+    cache: SkillCacheManager, org: str, name: str, version: str | None
+) -> Skill | None:  # type: ignore[name-defined]  # noqa: F821
+    """Load a skill from the cache, or None when it has no usable copy."""
+    with cache.entry_lock(org, name):
+        cached_path = cache.get_cached_path(org, name, version=version)
+        if cached_path is None or not (cached_path / "SKILL.md").exists():
+            return None
+        # get_cached_path already matched the pin against the version the cache
+        # recorded when it stored the archive, which is authoritative. Checking
+        # the frontmatter as well would miss on every skill that doesn't declare
+        # metadata.version and re-download it on each resolution.
+        return _load_skill(cached_path)
 
 
 def _load_skill(path: Path) -> Skill | None:  # type: ignore[name-defined]  # noqa: F821
@@ -272,63 +282,11 @@ def _plus_client(ref: str, pinned: bool) -> Any:
     return client
 
 
-def download_skill(
-    org: str,
-    name: str,
-    source: Any = None,
-    *,
-    version: str | None = None,
-    activate: bool = True,
-) -> Skill:  # type: ignore[name-defined]  # noqa: F821
-    """Download a skill from the registry and store it in the cache.
-
-    Args:
-        org: Organisation slug.
-        name: Skill name.
-        source: Optional source for event emission.
-        version: Optional pinned version; the latest is fetched when omitted.
-        activate: Whether to load the full SKILL.md instructions.
-
-    Returns:
-        The downloaded Skill at INSTRUCTIONS level by default, or METADATA
-        level when ``activate`` is false.
-
-    Raises:
-        ValueError: If *version* is given but blank.
-    """
-    from crewai.skills.loader import activate_skill
-    from crewai.skills.parser import load_skill_metadata
+def _fetch_skill_archive(
+    ref: str, org: str, name: str, version: str | None
+) -> tuple[bytes, str | None]:
+    """Fetch a skill's archive and the version it resolved to."""
     from crewai.utilities.agent_utils import resolve_plus_response
-
-    if version is not None:
-        # A blank pin would otherwise read as "unpinned" and quietly float to
-        # the latest version, which is not what a caller passing one asked for.
-        version = version.strip()
-        if not version:
-            raise ValueError(
-                "A pinned skill version must be non-empty; omit it to fetch the latest."
-            )
-
-    ref = str(SkillRef(org=org, name=name, version=version))
-
-    try:
-        from crewai.events.event_bus import crewai_event_bus
-        from crewai.skills.events import (
-            SkillDownloadCompletedEvent,
-            SkillDownloadStartedEvent,
-        )
-
-        _has_events = True
-    except ImportError:
-        _has_events = False
-
-    if _has_events:
-        crewai_event_bus.emit(
-            source,
-            event=SkillDownloadStartedEvent(
-                registry_ref=ref,
-            ),
-        )
 
     try:
         api = _plus_client(ref, pinned=bool(version))
@@ -371,8 +329,88 @@ def download_skill(
             encoded = encoded.split(",", 1)[1]
         archive_bytes = base64.b64decode(encoded)
 
+    return archive_bytes, resolved_version
+
+
+def download_skill(
+    org: str,
+    name: str,
+    source: Any = None,
+    *,
+    version: str | None = None,
+    activate: bool = True,
+    reuse_cached: bool = False,
+) -> Skill:  # type: ignore[name-defined]  # noqa: F821
+    """Download a skill from the registry and store it in the cache.
+
+    Args:
+        org: Organisation slug.
+        name: Skill name.
+        source: Optional source for event emission.
+        version: Optional pinned version; the latest is fetched when omitted.
+        activate: Whether to load the full SKILL.md instructions.
+        reuse_cached: Use a matching copy that another caller installed while
+            this one waited, instead of downloading it again.
+
+    Returns:
+        The downloaded Skill at INSTRUCTIONS level by default, or METADATA
+        level when ``activate`` is false.
+
+    Raises:
+        ValueError: If *version* is given but blank.
+    """
+    from crewai.skills.loader import activate_skill
+    from crewai.skills.parser import load_skill_metadata
+
+    if version is not None:
+        # A blank pin would otherwise read as "unpinned" and quietly float to
+        # the latest version, which is not what a caller passing one asked for.
+        version = version.strip()
+        if not version:
+            raise ValueError(
+                "A pinned skill version must be non-empty; omit it to fetch the latest."
+            )
+
+    ref = str(SkillRef(org=org, name=name, version=version))
+
+    try:
+        from crewai.events.event_bus import crewai_event_bus
+        from crewai.skills.events import (
+            SkillDownloadCompletedEvent,
+            SkillDownloadStartedEvent,
+        )
+
+        _has_events = True
+    except ImportError:
+        _has_events = False
+
+    if _has_events:
+        crewai_event_bus.emit(
+            source,
+            event=SkillDownloadStartedEvent(
+                registry_ref=ref,
+            ),
+        )
+
     cache = SkillCacheManager()
-    skill_dir = cache.store(org, name, resolved_version, archive_bytes)
+    # Never emit events while holding a lock: an agent's first event builds a
+    # copy of that agent, which resolves the same skill again on this thread.
+    with cache.install_lock(org, name):
+        # Another agent may have installed the skill while this one waited.
+        skill = _load_cached_skill(cache, org, name, version) if reuse_cached else None
+        resolved_version = version
+        if skill is None:
+            archive_bytes, resolved_version = _fetch_skill_archive(
+                ref, org, name, version
+            )
+            skill_dir = cache.store(org, name, resolved_version, archive_bytes)
+            with cache.entry_lock(org, name):
+                if not (skill_dir / "SKILL.md").exists():
+                    raise RuntimeError(
+                        f"Skill archive for {ref!r} downloaded but no SKILL.md "
+                        f"found in {skill_dir}"
+                    )
+                skill = load_skill_metadata(skill_dir)
 
     if _has_events:
         crewai_event_bus.emit(
@@ -380,13 +418,8 @@ def download_skill(
             event=SkillDownloadCompletedEvent(
                 registry_ref=ref,
                 version=resolved_version,
-                cache_path=skill_dir,
+                cache_path=skill.path,
             ),
         )
 
-    if not (skill_dir / "SKILL.md").exists():
-        raise RuntimeError(
-            f"Skill archive for {ref!r} downloaded but no SKILL.md found in {skill_dir}"
-        )
-    skill = load_skill_metadata(skill_dir)
     return activate_skill(skill, source=source) if activate else skill
