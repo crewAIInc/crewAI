@@ -189,6 +189,7 @@ def _fresh_private_default(attr: ModelPrivateAttr) -> Any:
     """Build a private attribute's default, running its factory if it has one.
 
     Since pydantic 2.13, ``get_default()`` does not run the factory.
+    Only zero-argument factories are supported, not ones that take validated data.
     """
     # Typed as Any because newer pydantic also allows factories that take an argument.
     default_factory: Any = attr.default_factory
