@@ -15,6 +15,8 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from crewai_core.paths import user_data_dir
+from pydantic.fields import ModelPrivateAttr
+from pydantic_core import PydanticUndefined
 import pytest
 
 from crewai import Agent, Crew, Task
@@ -230,6 +232,26 @@ def test_a_backend_that_cannot_be_copied_is_shared_by_deep_copies() -> None:
 
     assert deep._storage is original
     assert make.specs == ["lancedb"]
+
+
+def test_a_deep_copy_works_when_get_default_skips_the_factory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pydantic 2.13+ returns PydanticUndefined here instead of running the factory.
+    original = Memory(storage=_ListStorage(), llm=MagicMock(), embedder=_embed)
+    get_default = ModelPrivateAttr.get_default
+
+    def skip_factory(attr: ModelPrivateAttr) -> Any:
+        return PydanticUndefined if attr.default_factory else get_default(attr)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ModelPrivateAttr, "get_default", skip_factory)
+        deep = copy.deepcopy(original)
+
+    deep.remember("The launch is on Friday.", scope="/notes", importance=0.5)
+    matches = deep.recall("launch", scope="/notes", depth="shallow")
+
+    assert [m.record.content for m in matches] == ["The launch is on Friday."]
 
 
 def test_a_shallow_copy_shares_the_backend() -> None:

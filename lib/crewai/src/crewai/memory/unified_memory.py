@@ -28,6 +28,7 @@ from pydantic import (
     WrapSerializer,
     model_serializer,
 )
+from pydantic.fields import ModelPrivateAttr
 from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from crewai.events.event_bus import crewai_event_bus
@@ -184,6 +185,19 @@ class _LazyStorage:
         return LanceDBStorage(path=self._location)
 
 
+def _fresh_private_default(attr: ModelPrivateAttr) -> Any:
+    """Build a private attribute's default, running its factory if it has one.
+
+    Since pydantic 2.13, ``get_default()`` does not run the factory.
+    Only zero-argument factories are supported, not ones that take validated data.
+    """
+    # Typed as Any because newer pydantic also allows factories that take an argument.
+    default_factory: Any = attr.default_factory
+    if default_factory is not None:
+        return default_factory()
+    return attr.get_default()
+
+
 class Memory(BaseModel):
     """Unified memory: standalone, LLM-analyzed, with intelligent recall flow.
 
@@ -311,13 +325,11 @@ class Memory(BaseModel):
         private = {}
         for k, v in (self.__pydantic_private__ or {}).items():
             if k in {"_save_pool", "_pending_lock", "_reset_lock"}:
-                attr = self.__private_attributes__[k]
-                private[k] = attr.get_default()
+                private[k] = _fresh_private_default(self.__private_attributes__[k])
             # threading.Lock is a factory function before Python 3.13, so
             # isinstance needs the concrete lock type.
             elif isinstance(v, (ThreadPoolExecutor, _thread.LockType)):
-                attr = self.__private_attributes__[k]
-                private[k] = attr.get_default()
+                private[k] = _fresh_private_default(self.__private_attributes__[k])
             else:
                 try:
                     private[k] = _copy.deepcopy(v, memo)
