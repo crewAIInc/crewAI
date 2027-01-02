@@ -503,7 +503,7 @@ class BaseTool(BaseModel, ABC):
         if self.args_schema is not None and self.args_schema.model_fields:
             try:
                 validated = self.args_schema.model_validate(kwargs)
-                return validated.model_dump()
+                return dict(validated)
             except Exception as e:
                 hint = build_schema_hint(self.args_schema)
                 raise ValueError(

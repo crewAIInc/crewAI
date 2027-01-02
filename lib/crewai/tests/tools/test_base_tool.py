@@ -792,3 +792,51 @@ class TestAuthoredDescriptionPreserved:
             assert "Tool Name: get_temperature" in rendered
             assert "Tool Arguments:" in rendered
             assert f"Tool Description: {self.AUTHORED}" in rendered
+
+
+def test_base_tool_validate_kwargs_preserves_pydantic_models():
+    class Item(BaseModel):
+        name: str
+        count: int = 1
+
+    class ToolInput(BaseModel):
+        primary: Item
+        extras: list[Item] = Field(default_factory=list)
+
+    class CustomModelTool(BaseTool):
+        name: str = "custom_model_tool"
+        description: str = "Accepts nested Pydantic models."
+        args_schema: type[BaseModel] = ToolInput
+
+        def _run(self, primary: Item, extras: list[Item]) -> str:
+            assert isinstance(primary, Item)
+            assert all(isinstance(item, Item) for item in extras)
+            return f"{primary.name}:{primary.count}+{len(extras)}"
+
+        async def _arun(self, primary: Item, extras: list[Item]) -> str:
+            return self._run(primary=primary, extras=extras)
+
+    custom_tool = CustomModelTool()
+    payload = {
+        "primary": {"name": "widget", "count": 2},
+        "extras": [{"name": "gadget"}],
+    }
+    assert custom_tool.run(**payload) == "widget:2+1"
+    assert asyncio.run(custom_tool.arun(**payload)) == "widget:2+1"
+
+    @tool("decorated_model_tool")
+    def decorated_model_tool(primary: Item, extras: list[Item]) -> str:
+        """Accepts nested Pydantic models."""
+        assert isinstance(primary, Item)
+        assert all(isinstance(item, Item) for item in extras)
+        return f"{primary.name}:{primary.count}+{len(extras)}"
+
+    @tool("async_decorated_model_tool")
+    async def async_decorated_model_tool(primary: Item, extras: list[Item]) -> str:
+        """Accepts nested Pydantic models asynchronously."""
+        assert isinstance(primary, Item)
+        assert all(isinstance(item, Item) for item in extras)
+        return f"{primary.name}:{primary.count}+{len(extras)}"
+
+    assert decorated_model_tool.run(**payload) == "widget:2+1"
+    assert asyncio.run(async_decorated_model_tool.arun(**payload)) == "widget:2+1"
