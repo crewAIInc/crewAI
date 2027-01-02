@@ -321,6 +321,137 @@ def test_summary_preserves_system_messages_and_merged_files() -> None:
     assert messages[1]["files"] == {"a.pdf": first, "b.pdf": second}
 
 
+def test_summary_preserves_user_cache_breakpoint_for_subsequent_turns() -> None:
+    import json
+
+    from crewai.llms.cache import CACHE_BREAKPOINT_KEY, mark_cache_breakpoint
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "System"}),
+        mark_cache_breakpoint({"role": "user", "content": "Initial task prompt"}),
+        {"role": "assistant", "content": "Working"},
+    ]
+
+    summarize_messages(
+        _summary_llm("<summary>Compacted state</summary>"),
+        messages,
+        [],
+        verbose=False,
+    )
+
+    work_messages = [m for m in messages if m.get("role") != "system"]
+    assert messages[0].get(CACHE_BREAKPOINT_KEY) is True
+    assert len(work_messages) == 1
+    assert work_messages[0].get(CACHE_BREAKPOINT_KEY) is True
+
+    anthropic_llm = AnthropicCompletion(model="claude-sonnet-4-5")
+
+    messages.extend(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_1",
+                        "function": {"name": "search", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "tc_1", "content": "search output"},
+        ]
+    )
+    formatted_turn1, system_turn1 = anthropic_llm._format_messages_for_anthropic(
+        messages
+    )
+
+    assert isinstance(system_turn1, list)
+    assert system_turn1[0]["cache_control"] == {"type": "ephemeral"}
+    assert formatted_turn1[0]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert formatted_turn1[-1]["content"][-1]["type"] == "tool_result"
+    assert formatted_turn1[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert all(CACHE_BREAKPOINT_KEY not in fm for fm in formatted_turn1)
+
+    messages.extend(
+        [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "tc_2",
+                        "function": {"name": "fetch", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "tc_2", "content": "follow-up output"},
+        ]
+    )
+    formatted_turn2, system_turn2 = anthropic_llm._format_messages_for_anthropic(
+        messages
+    )
+
+    prefix_turn1 = json.dumps(
+        {"system": system_turn1, "prefix": formatted_turn1[:1]},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    prefix_turn2 = json.dumps(
+        {"system": system_turn2, "prefix": formatted_turn2[:1]},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert prefix_turn1 == prefix_turn2
+    assert formatted_turn2[-1]["content"][-1]["type"] == "tool_result"
+    assert formatted_turn2[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+    # A second consecutive compaction also keeps CACHE_BREAKPOINT_KEY on the replacement summary.
+    summarize_messages(
+        _summary_llm("<summary>Compacted state 2</summary>"),
+        messages,
+        [],
+        verbose=False,
+    )
+    work_messages_after_second = [m for m in messages if m.get("role") != "system"]
+    assert len(work_messages_after_second) == 1
+    assert work_messages_after_second[0].get(CACHE_BREAKPOINT_KEY) is True
+
+
+def test_summary_does_not_add_cache_breakpoint_when_no_user_message_was_marked() -> None:
+    from crewai.llms.cache import CACHE_BREAKPOINT_KEY, mark_cache_breakpoint
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    system_only = [
+        mark_cache_breakpoint({"role": "system", "content": "System"}),
+        {"role": "user", "content": "Unmarked task"},
+        mark_cache_breakpoint({"role": "assistant", "content": "Ignored mark"}),
+    ]
+
+    summarize_messages(_summary_llm(), system_only, [], verbose=False)
+
+    work_messages = [m for m in system_only if m.get("role") != "system"]
+    assert system_only[0].get(CACHE_BREAKPOINT_KEY) is True
+    assert len(work_messages) == 1
+    assert CACHE_BREAKPOINT_KEY not in work_messages[0]
+
+    system_only.extend(
+        [
+            {"role": "assistant", "content": "Next step"},
+            {"role": "user", "content": "Follow-up"},
+        ]
+    )
+    formatted, system = AnthropicCompletion(
+        model="claude-sonnet-4-5"
+    )._format_messages_for_anthropic(system_only)
+    assert isinstance(system, list)
+    assert system[0]["cache_control"] == {"type": "ephemeral"}
+    assert all(
+        not (isinstance(block, dict) and "cache_control" in block)
+        for fm in formatted
+        if isinstance(fm.get("content"), list)
+        for block in fm["content"]
+    )
+
+
 def test_summary_prompt_preserves_tool_and_multimodal_text() -> None:
     llm = _summary_llm()
     messages = [
