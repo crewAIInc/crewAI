@@ -54,6 +54,30 @@ def test_memory_analysis_llm_is_isolated_from_streaming_agent_llm(
     assert mem._llm.stream is False
 
 
+def test_memory_analysis_llm_does_not_share_mutable_state() -> None:
+    from crewai import LLM
+    from crewai.memory.unified_memory import _non_streaming_analysis_llm
+
+    lock = threading.Lock()
+    llm = LLM(model="gpt-4o-mini", stream=True, my_lock=lock)
+    llm.additional_params["bucket"] = []
+    llm._token_usage["total_tokens"] = 10
+
+    analysis = _non_streaming_analysis_llm(llm)
+    analysis.additional_params["bucket"].append(1)
+    analysis._token_usage["total_tokens"] += 5
+
+    assert analysis is not llm
+    assert analysis.stream is False
+    assert llm.stream is True
+    assert analysis.additional_params is not llm.additional_params
+    assert analysis._token_usage is not llm._token_usage
+    assert analysis.additional_params["my_lock"] is lock
+    assert llm.additional_params["bucket"] == []
+    assert llm._token_usage["total_tokens"] == 10
+    assert analysis._token_usage["total_tokens"] == 5
+
+
 def test_memory_without_an_llm_analyses_with_gpt_6_luna(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
